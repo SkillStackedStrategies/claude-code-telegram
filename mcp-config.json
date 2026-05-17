@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "openclaw": {
+      "command": "/home/swdean88/.nvm/versions/node/v24.14.0/bin/openclaw",
+      "args": [
+        "mcp",
+        "serve",
+        "--claude-channel-mode",
+        "on",
+        "--url",
+        "${OPENCLAW_GATEWAY_URL}",
+        "--token",
+        "${OPENCLAW_GATEWAY_TOKEN}"
+      ]
+    }
+  }
+}

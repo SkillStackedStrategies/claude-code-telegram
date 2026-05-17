@@ -195,6 +195,16 @@ def _make_can_use_tool_callback(
         tool_input: Dict[str, Any],
         context: ToolPermissionContext,
     ) -> Any:
+        # KNOWN LIMITATION (SP-1c / claude-code-dispatch-v1): this callback
+        # only fires when the parent process calls ClaudeSDKClient.connect()
+        # with an AsyncIterable prompt (streaming mode). The current bot
+        # pattern calls client.connect() then client.query(prompt:str),
+        # which bypasses the control protocol that routes tool requests back
+        # here. As a result, path validation in this callback is currently
+        # UNREACHABLE in production. The unit tests pass because they
+        # invoke the callback directly; live CC sessions never trigger it.
+        # Follow-up needed: restructure to streaming mode OR use the SDK's
+        # `permission_mode` field OR enforce via OS sandbox tightening.
         # File path validation
         if tool_name in _FILE_TOOLS:
             file_path = tool_input.get("file_path") or tool_input.get("path")
@@ -762,13 +772,33 @@ class ClaudeSDKManager:
         """Load MCP server configuration from a JSON file.
 
         The new claude-agent-sdk expects mcp_servers as a dict, not a file path.
+
+        SP-2-mcp (claude-code-dispatch-v1 Phase 2): expands ${VAR} references
+        in command/args/env values from os.environ so secrets like the gateway
+        token can live in Doppler instead of the on-disk config file.
         """
         import json
+        import os
+        import re
+
+        env_ref = re.compile(r"\$\{([A-Z0-9_]+)\}")
+
+        def expand(value: Any) -> Any:
+            if isinstance(value, str):
+                return env_ref.sub(
+                    lambda m: os.environ.get(m.group(1), m.group(0)), value
+                )
+            if isinstance(value, list):
+                return [expand(v) for v in value]
+            if isinstance(value, dict):
+                return {k: expand(v) for k, v in value.items()}
+            return value
 
         try:
             with open(config_path) as f:
                 config_data = json.load(f)
-            return config_data.get("mcpServers", {})
+            servers = config_data.get("mcpServers", {})
+            return expand(servers)
         except (json.JSONDecodeError, OSError) as e:
             logger.error(
                 "Failed to load MCP config", path=str(config_path), error=str(e)
