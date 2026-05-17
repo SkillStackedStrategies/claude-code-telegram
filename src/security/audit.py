@@ -130,6 +130,103 @@ class InMemoryAuditStorage(AuditStorage):
         )
 
 
+class SQLiteAuditStorage(AuditStorage):
+    """SQLite-backed audit storage via AuditLogRepository (SP-4 / claude-code-dispatch-v1).
+
+    Bridges the AuditStorage abstract interface to the existing
+    AuditLogRepository in src/storage/repositories.py. `session_id` and
+    `risk_level` from AuditEvent are persisted inside `event_data` (jsonb)
+    because the live `audit_log` table schema doesn't have dedicated columns.
+    """
+
+    def __init__(self, audit_repo: Any) -> None:
+        from src.storage.models import AuditLogModel  # local import: avoid cycle
+
+        self._repo = audit_repo
+        self._AuditLogModel = AuditLogModel
+        logger.info("SQLite audit storage initialized")
+
+    async def store_event(self, event: AuditEvent) -> None:
+        event_data = dict(event.details or {})
+        if event.session_id is not None:
+            event_data.setdefault("session_id", event.session_id)
+        if event.risk_level:
+            event_data.setdefault("risk_level", event.risk_level)
+
+        model = self._AuditLogModel(
+            user_id=event.user_id,
+            event_type=event.event_type,
+            timestamp=event.timestamp,
+            event_data=event_data,
+            success=event.success,
+            ip_address=event.ip_address,
+        )
+        await self._repo.log_event(model)
+
+        if event.risk_level in ("high", "critical"):
+            logger.warning(
+                "High-risk security event (persisted)",
+                event_type=event.event_type,
+                user_id=event.user_id,
+                risk_level=event.risk_level,
+                details=event.details,
+            )
+
+    async def get_events(
+        self,
+        user_id: Optional[int] = None,
+        event_type: Optional[str] = None,
+        start_time: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+        limit: int = 100,
+    ) -> List[AuditEvent]:
+        if user_id is not None:
+            rows = await self._repo.get_user_audit_log(user_id=user_id, limit=limit)
+        else:
+            # Best-effort: pull recent and filter in memory. The repository
+            # provides get_recent_audit_log(hours) — translate cheaply.
+            hours = 24
+            if start_time:
+                delta = datetime.now(UTC) - start_time
+                hours = max(int(delta.total_seconds() // 3600) + 1, 1)
+            rows = await self._repo.get_recent_audit_log(hours=hours)
+
+        results: List[AuditEvent] = []
+        for r in rows:
+            details = r.event_data or {}
+            session_id = (
+                details.pop("session_id", None) if isinstance(details, dict) else None
+            )
+            risk_level = (
+                details.pop("risk_level", "low") if isinstance(details, dict) else "low"
+            )
+            ev = AuditEvent(
+                timestamp=r.timestamp,
+                user_id=r.user_id,
+                event_type=r.event_type,
+                success=r.success,
+                details=details if isinstance(details, dict) else {},
+                ip_address=r.ip_address,
+                session_id=session_id,
+                risk_level=risk_level,
+            )
+            if event_type and ev.event_type != event_type:
+                continue
+            if end_time and ev.timestamp > end_time:
+                continue
+            results.append(ev)
+
+        results.sort(key=lambda e: e.timestamp, reverse=True)
+        return results[:limit]
+
+    async def get_security_violations(
+        self, user_id: Optional[int] = None, limit: int = 100
+    ) -> List[AuditEvent]:
+        return await self.get_events(
+            user_id=user_id, event_type="security_violation", limit=limit
+        )
+
+
 class AuditLogger:
     """Security audit logger."""
 

@@ -178,13 +178,26 @@ async def run_api_server(
     db_manager: Optional[DatabaseManager] = None,
 ) -> None:
     """Run the FastAPI server using uvicorn."""
+    import os
+
     import uvicorn
 
     app = create_api_app(event_bus, settings, db_manager)
 
+    # SP-5 (claude-code-dispatch-v1): bind to API_SERVER_HOST from env,
+    # not 0.0.0.0. Fail-fast on unset/empty so the webhook surface never
+    # silently exposes itself publicly.
+    api_host = os.environ.get("API_SERVER_HOST", "").strip()
+    if not api_host:
+        raise RuntimeError(
+            "API_SERVER_HOST environment variable is required and must be a "
+            "non-empty bind address (typically the host's Tailscale IP). "
+            "Refusing to bind to 0.0.0.0 by default."
+        )
+
     config = uvicorn.Config(
         app=app,
-        host="0.0.0.0",
+        host=api_host,
         port=settings.api_server_port,
         log_level="info" if not settings.debug else "debug",
     )

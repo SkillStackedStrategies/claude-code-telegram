@@ -85,10 +85,33 @@ class TestCheckBashDirectoryBoundary:
         assert not valid
         assert "directory boundary violation" in error.lower()
 
-    def test_read_only_commands_pass(self) -> None:
+    def test_read_only_commands_inside_approved_pass(self) -> None:
+        # SP-1 (claude-code-dispatch-v1): read-only commands targeting paths
+        # INSIDE the approved directory still pass.
+        for cmd in [
+            "cat /root/projects/myapp/README.md",
+            "ls /root/projects/myapp",
+            "head /root/projects/myapp/log",
+        ]:
+            valid, error = check_bash_directory_boundary(cmd, self.cwd, self.approved)
+            assert valid, f"Expected read-only in-bounds command to pass: {cmd}"
+            assert error is None
+
+    def test_read_only_commands_outside_approved_blocked(self) -> None:
+        # SP-1 (claude-code-dispatch-v1): read-only commands targeting paths
+        # OUTSIDE the approved directory must be REJECTED. Prior behavior
+        # bypassed validation for read-only commands, which allowed
+        # `cat /etc/passwd` / `env` to leak secrets under the webhook surface.
         for cmd in ["cat /etc/hosts", "ls /tmp", "head /var/log/syslog"]:
             valid, error = check_bash_directory_boundary(cmd, self.cwd, self.approved)
-            assert valid, f"Expected read-only command to pass: {cmd}"
+            assert not valid, f"Expected read-only out-of-bounds to be blocked: {cmd}"
+            assert "directory boundary violation" in error.lower()
+
+    def test_read_only_commands_without_path_args_pass(self) -> None:
+        # Argumentless read-only commands (whoami, pwd, env-no-args) still pass.
+        for cmd in ["whoami", "pwd", "date", "env"]:
+            valid, error = check_bash_directory_boundary(cmd, self.cwd, self.approved)
+            assert valid, f"Expected argumentless command to pass: {cmd}"
             assert error is None
 
     def test_non_fs_commands_pass(self) -> None:

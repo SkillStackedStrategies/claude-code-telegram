@@ -149,10 +149,12 @@ class TestMiddlewareBlocksSubsequentGroups:
 
         mock_update.effective_message.reply_text.assert_called_once()
         call_args = mock_update.effective_message.reply_text.call_args
-        assert (
-            "not authorized" in call_args[0][0].lower()
-            or "Authentication" in call_args[0][0]
-        )
+        # SP-3 (claude-code-dispatch-v1): the reject message is generic and
+        # MUST NOT echo the Telegram user_id or hint at auth state.
+        reply_text = call_args[0][0]
+        assert reply_text == "Command unknown."
+        # Bot-identity-leak guard: response must not contain the sender's ID.
+        assert str(mock_update.effective_user.id) not in reply_text
 
     async def test_real_auth_middleware_allows_authenticated_user(
         self, bot, mock_update, mock_context

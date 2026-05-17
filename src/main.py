@@ -26,16 +26,17 @@ from src.exceptions import ConfigurationError
 from src.notifications.service import NotificationService
 from src.projects import ProjectThreadManager, load_project_registry
 from src.scheduler.scheduler import JobScheduler
-from src.security.audit import AuditLogger, InMemoryAuditStorage
+from src.security.audit import AuditLogger, SQLiteAuditStorage
 from src.security.auth import (
     AuthenticationManager,
-    InMemoryTokenStorage,
+    SQLiteTokenStorage,
     TokenAuthProvider,
     WhitelistAuthProvider,
 )
 from src.security.rate_limiter import RateLimiter
 from src.security.validators import SecurityValidator
 from src.storage.facade import Storage
+from src.storage.repositories import AuditLogRepository
 from src.storage.session_storage import SQLiteSessionStorage
 
 
@@ -112,7 +113,9 @@ async def create_application(config: Settings) -> Dict[str, Any]:
 
     # Add token provider if enabled
     if config.enable_token_auth:
-        token_storage = InMemoryTokenStorage()  # TODO: Use database storage
+        # SP-4 (claude-code-dispatch-v1): persistent SQLite-backed token
+        # storage instead of InMemoryTokenStorage. Tokens survive bot restarts.
+        token_storage = SQLiteTokenStorage(storage.db_manager)
         providers.append(TokenAuthProvider(config.auth_token_secret, token_storage))
 
     # Fall back to allowing all users in development mode
@@ -133,7 +136,11 @@ async def create_application(config: Settings) -> Dict[str, Any]:
     rate_limiter = RateLimiter(config)
 
     # Create audit storage and logger
-    audit_storage = InMemoryAuditStorage()  # TODO: Use database storage in production
+    # SP-4 (claude-code-dispatch-v1): persistent SQLite-backed audit log via
+    # AuditLogRepository instead of InMemoryAuditStorage. Forensic trail
+    # survives bot restarts; required for webhook-triggered surface auditing.
+    audit_repo = AuditLogRepository(storage.db_manager)
+    audit_storage = SQLiteAuditStorage(audit_repo)
     audit_logger = AuditLogger(audit_storage)
 
     # Create Claude integration components with persistent storage
