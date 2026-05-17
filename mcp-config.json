@@ -11,7 +11,10 @@
         "${OPENCLAW_GATEWAY_URL}",
         "--token",
         "${OPENCLAW_GATEWAY_TOKEN}"
-      ]
+      ],
+      "env": {
+        "PATH": "/home/swdean88/.nvm/versions/node/v24.14.0/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      }
     }
   }
 }
