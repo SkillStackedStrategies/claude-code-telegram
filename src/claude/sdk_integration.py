@@ -330,7 +330,16 @@ class ClaudeSDKManager:
                 include_partial_messages=stream_callback is not None,
                 sandbox={
                     "enabled": self.config.sandbox_enabled,
-                    "autoAllowBashIfSandboxed": True,
+                    # SP-1b (claude-code-dispatch-v1, follow-up):
+                    # Do NOT auto-allow bash under the OS sandbox — the OS
+                    # sandbox only protects writes; reads (`cat /etc/passwd`,
+                    # `ls /tmp`, `env`) pass through. The can_use_tool
+                    # callback (wired below) is the authoritative gate for
+                    # directory-boundary enforcement on the webhook-triggered
+                    # surface. Live-test 2026-05-17 confirmed that with this
+                    # flag True the callback was bypassed and SP-1 never
+                    # fired against `ls /tmp` despite the unit tests passing.
+                    "autoAllowBashIfSandboxed": False,
                     "excludedCommands": self.config.sandbox_excluded_commands or [],
                 },
                 system_prompt=base_prompt,
