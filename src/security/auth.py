@@ -139,6 +139,93 @@ class InMemoryTokenStorage(TokenStorage):
         self._tokens.pop(user_id, None)
 
 
+class SQLiteTokenStorage(TokenStorage):
+    """SQLite-backed token storage (SP-4 / claude-code-dispatch-v1).
+
+    Uses the existing `user_tokens` table (token_id, user_id, token_hash,
+    created_at, expires_at, last_used, is_active). One active token per user
+    at a time — store_token deactivates prior rows before inserting.
+    """
+
+    def __init__(self, db_manager: Any) -> None:
+        self._db = db_manager
+        logger.info("SQLite token storage initialized")
+
+    async def store_token(
+        self, user_id: int, token_hash: str, expires_at: datetime
+    ) -> None:
+        async with self._db.get_connection() as conn:
+            # Deactivate prior tokens for this user (single active token at a
+            # time matches InMemoryTokenStorage semantics)
+            await conn.execute(
+                "UPDATE user_tokens SET is_active = 0 WHERE user_id = ?",
+                (user_id,),
+            )
+            await conn.execute(
+                """
+                INSERT INTO user_tokens
+                    (user_id, token_hash, expires_at, is_active, created_at)
+                VALUES (?, ?, ?, 1, CURRENT_TIMESTAMP)
+                """,
+                (user_id, token_hash, expires_at),
+            )
+            await conn.commit()
+
+    async def get_user_token(self, user_id: int) -> Optional[Dict[str, Any]]:
+        from datetime import datetime as _dt
+
+        async with self._db.get_connection() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT token_hash, created_at, expires_at
+                FROM user_tokens
+                WHERE user_id = ? AND is_active = 1
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                (user_id,),
+            )
+            row = await cursor.fetchone()
+
+        if not row:
+            return None
+
+        def _parse(v: Any) -> datetime:
+            if isinstance(v, datetime):
+                return v
+            try:
+                return _dt.fromisoformat(str(v))
+            except Exception:
+                return _dt.now(UTC)
+
+        expires_at = _parse(row[2]) if row[2] else _dt.now(UTC)
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+
+        if expires_at <= datetime.now(UTC):
+            # Expired — deactivate, behave like in-memory implementation
+            await self.revoke_token(user_id)
+            return None
+
+        created_at = _parse(row[1]) if row[1] else _dt.now(UTC)
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=UTC)
+
+        return {
+            "hash": row[0],
+            "expires_at": expires_at,
+            "created_at": created_at,
+        }
+
+    async def revoke_token(self, user_id: int) -> None:
+        async with self._db.get_connection() as conn:
+            await conn.execute(
+                "UPDATE user_tokens SET is_active = 0 WHERE user_id = ?",
+                (user_id,),
+            )
+            await conn.commit()
+
+
 class TokenAuthProvider(AuthProvider):
     """Token-based authentication."""
 

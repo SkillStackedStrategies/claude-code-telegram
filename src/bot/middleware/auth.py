@@ -96,15 +96,11 @@ async def auth_middleware(handler: Callable, event: Any, data: Dict[str, Any]) -
         # Authentication failed
         logger.warning("Authentication failed", user_id=user_id, username=username)
 
+        # SP-3 (claude-code-dispatch-v1): generic reject without leaking
+        # the Telegram numeric ID back to the unknown sender. Bot identity
+        # leak risk for unauthorized recon.
         if event.effective_message:
-            await event.effective_message.reply_text(
-                "🔒 <b>Authentication Required</b>\n\n"
-                "You are not authorized to use this bot.\n"
-                "Please contact the administrator for access.\n\n"
-                f"Your Telegram ID: <code>{user_id}</code>\n"
-                "Share this ID with the administrator to request access.",
-                parse_mode="HTML",
-            )
+            await event.effective_message.reply_text("Command unknown.")
         return  # Stop processing
 
 

@@ -196,6 +196,21 @@ class SecurityValidator:
                 )
                 return False, None, "Access denied: path outside approved directory"
 
+            # SP-2 (claude-code-dispatch-v1): forbidden-filename check inside
+            # validate_path, not just validate_filename. Without this,
+            # validate_path accepts `<approved>/.env` because the boundary
+            # check alone permits it.
+            target_name_lower = target.name.lower()
+            forbidden_lower = {n.lower() for n in self.FORBIDDEN_FILENAMES}
+            if target_name_lower in forbidden_lower:
+                logger.warning(
+                    "Forbidden filename in path",
+                    path=user_path,
+                    resolved=str(target),
+                    name=target.name,
+                )
+                return False, None, "Access denied: forbidden filename"
+
             logger.debug(
                 "Path validation successful",
                 original_path=user_path,

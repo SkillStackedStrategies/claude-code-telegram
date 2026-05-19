@@ -98,15 +98,17 @@ def check_bash_directory_boundary(
 
         base_command = Path(cmd_tokens[0]).name
 
-        # Read-only commands are always allowed
-        if base_command in _READ_ONLY_COMMANDS:
-            continue
-
-        # Determine if this specific command in the chain needs path validation
+        # Determine if this specific command in the chain needs path validation.
+        # SP-1 (claude-code-dispatch-v1): read-only commands ALSO need path
+        # validation. The prior behavior (early-`continue` for _READ_ONLY_COMMANDS)
+        # allowed `cat /etc/passwd` and `env` to bypass directory enforcement,
+        # which is unsafe under the webhook-triggered surface.
         needs_check = False
         if base_command == "find":
             needs_check = any(t in _FIND_MUTATING_ACTIONS for t in cmd_tokens[1:])
         elif base_command in _FS_MODIFYING_COMMANDS:
+            needs_check = True
+        elif base_command in _READ_ONLY_COMMANDS:
             needs_check = True
 
         if not needs_check:

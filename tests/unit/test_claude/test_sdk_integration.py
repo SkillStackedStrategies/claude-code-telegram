@@ -913,10 +913,21 @@ class TestCanUseToolCallback:
         result = await callback("Grep", {"pattern": "foo"}, context)
         assert isinstance(result, PermissionResultAllow)
 
-    async def test_allows_bash_read_only_command(self, callback, context):
-        """Read-only bash commands pass through even with external paths."""
-        result = await callback("Bash", {"command": "cat /etc/hosts"}, context)
+    async def test_allows_bash_read_only_command_in_bounds(self, callback, context):
+        """SP-1 (claude-code-dispatch-v1): read-only bash commands pass when
+        their path argument resolves inside the approved directory.
+        """
+        # `whoami` and `pwd` have no path argument so they always pass.
+        result = await callback("Bash", {"command": "whoami"}, context)
         assert isinstance(result, PermissionResultAllow)
+
+    async def test_blocks_bash_read_only_command_out_of_bounds(self, callback, context):
+        """SP-1 (claude-code-dispatch-v1): read-only commands targeting paths
+        outside the approved directory MUST be denied. This closes the
+        `cat /etc/passwd` / `env` exfil path on the webhook surface.
+        """
+        result = await callback("Bash", {"command": "cat /etc/hosts"}, context)
+        assert isinstance(result, PermissionResultDeny)
 
     async def test_file_tool_without_path_allowed(self, callback, context):
         """File tool call without a path key is allowed (no path to validate)."""
